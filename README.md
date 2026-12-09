@@ -98,6 +98,13 @@ The other test assertions are built the way a browser and authenticator build th
 ## Limits
 
 - **One real device.** Touch ID in Chrome on macOS has been checked, on preprod too. Safari, iOS, Android and security keys haven't. It hasn't run on mainnet.
+- **What the signature doesn't cover.** The wallet signs input references and outputs only. Until a spend is confirmed, anyone who sees it can rebuild it under another transaction id, with their own collateral, another validity interval or added metadata, and the script still accepts it. This was shown on preprod for the SLH-DSA wallet, which signs the same message shape, and for cardano-pq-vault. The funds still go only where the outputs say. But:
+  - the transaction id isn't fixed until the spend is confirmed;
+  - a signed spend doesn't expire;
+  - metadata isn't covered;
+  - a transaction built on an unconfirmed parent must be signed again if the parent lands under another id.
+
+  The [SLH-DSA wallet's v2](https://github.com/cardanochest/cardano-slh-dsa-wallet#what-the-signature-doesnt-cover) also signs the fee and validity range, which makes the signer's expiry binding. The transaction id stays open.
 - **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs.
 
 ## Reproduce
