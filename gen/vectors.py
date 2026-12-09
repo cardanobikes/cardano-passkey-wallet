@@ -5,6 +5,8 @@ over the intents that Aiken computes, built the way a browser and authenticator 
   python3 gen/vectors.py sign <aiken-output>  -> signs the intents traced by `aiken check`
 """
 import base64, hashlib, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from p256_half import hints as p256_hints
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
@@ -41,10 +43,12 @@ def assertion(label, challenge, flags=0x05, typ="webauthn.get", reorder=False):
     cdj = cdj.encode()
     der = sk.sign(auth + hashlib.sha256(cdj).digest(), ec.ECDSA(hashes.SHA256(), deterministic_signing=True))
     r, s = decode_dss_signature(der)
-    gq = affine_add(G, Q)
+    e = int.from_bytes(hashlib.sha256(auth + hashlib.sha256(cdj).digest()).digest(), "big")
+    h = p256_hints(Q[0], Q[1], e, r, s)
     return dict(authenticator_data=auth.hex(), client_data_json=cdj.hex(),
                 signature=(r.to_bytes(32, "big") + s.to_bytes(32, "big")).hex(),
-                s_inverse=pow(s, n - 2, n), gq_x=gq[0], gq_y=gq[1])
+                s_inverse=h["w"], r_x=h["rx"], r_y=h["ry"], v1=h["v1"], v2=h["v2"],
+                i1=h["inv"][0], i2=h["inv"][1], i3=h["inv"][2])
 
 KEYS = {label: passkey(label) for label in ("1", "2")}
 NAMES = ["pay", "consolidate", "other_passkey", "no_uv", "create", "reordered"]
@@ -55,12 +59,14 @@ def write(assertions):
     for label, (_, (x, y)) in KEYS.items():
         lines.append(f'pub const passkey_{label} = #"{x.to_bytes(32, "big").hex()}{y.to_bytes(32, "big").hex()}"\n')
     for name in NAMES:
-        a = assertions.get(name, dict(authenticator_data="", client_data_json="", signature="", s_inverse=0, gq_x=0, gq_y=0))
+        a = assertions.get(name, dict(authenticator_data="", client_data_json="", signature="", s_inverse=0, r_x=0, r_y=0,
+                                      v1=0, v2=0, i1=0, i2=0, i3=0))
         lines.append(f"pub fn assertion_{name}() -> Assertion {{\n  Assertion {{\n"
                      f'    authenticator_data: #"{a["authenticator_data"]}",\n'
                      f'    client_data_json: #"{a["client_data_json"]}",\n'
                      f'    signature: #"{a["signature"]}",\n'
-                     f"    s_inverse: {a['s_inverse']},\n    gq_x: {a['gq_x']},\n    gq_y: {a['gq_y']},\n  }}\n}}\n")
+                     f"    s_inverse: {a['s_inverse']},\n    r_x: {a['r_x']},\n    r_y: {a['r_y']},\n"
+                     f"    v1: {a['v1']},\n    v2: {a['v2']},\n    i1: {a['i1']},\n    i2: {a['i2']},\n    i3: {a['i3']},\n  }}\n}}\n")
     open(OUT, "w").write("\n".join(lines))
 
 if sys.argv[1] == "keys":

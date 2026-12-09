@@ -249,7 +249,9 @@ test rejects_wrong_hints() {
   let a = assertion_pay()
   and {
     !wallet.spend(passkey_1, None, Authorize(Assertion { ..a, s_inverse: a.s_inverse + 1 }), ref_of(0), pay_tx()),
-    !wallet.spend(passkey_1, None, Authorize(Assertion { ..a, gq_y: a.gq_y + 1 }), ref_of(0), pay_tx()),
+    !wallet.spend(passkey_1, None, Authorize(Assertion { ..a, r_y: a.r_y + 1 }), ref_of(0), pay_tx()),
+    !wallet.spend(passkey_1, None, Authorize(Assertion { ..a, v1: a.v1 + 1 }), ref_of(0), pay_tx()),
+    !wallet.spend(passkey_1, None, Authorize(Assertion { ..a, i3: a.i3 + 1 }), ref_of(0), pay_tx()),
   }
 }
 

@@ -5,9 +5,10 @@
 use aiken/builtin
 use aiken/crypto.{sha2_256}
 use aiken/primitive/bytearray
-use p256
+use p256h
 
-/// What a passkey returns for one approval, plus two hints for the verifier.
+/// What a passkey returns for one approval, plus the hints for the verifier (see p256h.ak and
+/// gen/p256_half.py, which computes them).
 pub type Assertion {
   authenticator_data: ByteArray,
   client_data_json: ByteArray,
@@ -15,9 +16,16 @@ pub type Assertion {
   signature: ByteArray,
   /// s^-1 mod n.
   s_inverse: Int,
-  /// G + Q in affine coordinates, where Q is the passkey's public key.
-  gq_x: Int,
-  gq_y: Int,
+  /// R = u1 G + u2 Q in affine coordinates; its x is r or r + n.
+  r_x: Int,
+  r_y: Int,
+  /// The short pair: v1 = v2 u2 mod n, 0 < v2 < 2^128, |v1| < 2^128.
+  v1: Int,
+  v2: Int,
+  /// Inverses of the products of the x differences in the three layers of the table.
+  i1: Int,
+  i2: Int,
+  i3: Int,
 }
 
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -72,7 +80,19 @@ pub fn base64url_32(b: ByteArray) -> ByteArray {
 /// clientDataJSON is checked with WebAuthn's limited verification algorithm: it must start with
 /// `{"type":"webauthn.get","challenge":"<base64url(challenge)>"`, as browsers serialize it.
 pub fn verify(pk: ByteArray, a: Assertion, challenge: ByteArray) -> Bool {
-  let Assertion { authenticator_data, client_data_json, signature, s_inverse, gq_x, gq_y } = a
+  let Assertion {
+    authenticator_data,
+    client_data_json,
+    signature,
+    s_inverse,
+    r_x,
+    r_y,
+    v1,
+    v2,
+    i1,
+    i2,
+    i3,
+  } = a
   and {
     builtin.length_of_bytearray(signature) == 64,
     builtin.length_of_bytearray(authenticator_data) >= 37,
@@ -83,7 +103,7 @@ pub fn verify(pk: ByteArray, a: Assertion, challenge: ByteArray) -> Bool {
       prefix,
       bytearray.concat(base64url_32(challenge), "\""),
     ),
-    p256.verify(
+    p256h.verify(
       builtin.bytearray_to_integer(True, builtin.slice_bytearray(0, 32, pk)),
       builtin.bytearray_to_integer(True, builtin.slice_bytearray(32, 32, pk)),
       builtin.bytearray_to_integer(
@@ -93,8 +113,13 @@ pub fn verify(pk: ByteArray, a: Assertion, challenge: ByteArray) -> Bool {
       builtin.bytearray_to_integer(True, builtin.slice_bytearray(0, 32, signature)),
       builtin.bytearray_to_integer(True, builtin.slice_bytearray(32, 32, signature)),
       s_inverse,
-      gq_x,
-      gq_y,
+      r_x,
+      r_y,
+      v1,
+      v2,
+      i1,
+      i2,
+      i3,
     ),
   }
 }

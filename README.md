@@ -2,7 +2,7 @@
 
 A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Face ID, Touch ID, Windows Hello or a security key instead of a seed phrase. It runs in Plutus V3 today, with no secp256r1 builtin. It's the working counterpart of the [plutus-secp256r1](https://github.com/cardanochest/plutus-secp256r1) builtin proposal.
 
-**Cost:** 0.732 ADA to execute a spend (3.33B CPU and 8.52M memory, 33% and 52% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.739 ADA). On Cardano's preprod testnet, a whole spend cost 1.00 ADA in fees, and a spend approved with Touch ID went through as well (below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
+**Cost:** 0.365 ADA to execute a spend (1.65B CPU and 4.26M memory, 16% and 26% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. The P-256 check uses half-size scalars (below); the first version cost 0.732 ADA. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.373 ADA). On Cardano's preprod testnet a whole spend costs 0.63 ADA in fees (1.00 with the first version), and a spend approved with Touch ID went through as well (below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
 
 Not audited. The passkeys in this repository are test keys.
 
@@ -13,7 +13,7 @@ Not audited. The passkeys in this repository are test keys.
 | Script | `validator wallet(passkey)`, parameterized by the passkey's 64-byte public key (x ‖ y). Each wallet is its own script |
 | Address | The wallet script as payment credential, with any stake credential, so funds stay stakeable |
 | Datum | None needed |
-| Redeemer | `Authorize(assertion)` on the wallet's first input in the transaction, `Delegate` on any other |
+| Redeemer | `Authorize(assertion)` on the wallet's first input in the transaction, `Delegate` on any other. The assertion carries the signature's hints for the half-size check |
 | Challenge | `blake2b_256("cardanochest/passkey-wallet/v1" ‖ cbor(input references) ‖ cbor(outputs))` |
 
 The wallet's dApp asks the passkey to sign that 32-byte challenge with the standard WebAuthn `navigator.credentials.get` call. The validator then checks the assertion:
@@ -22,75 +22,90 @@ The wallet's dApp asks the passkey to sign that 32-byte challenge with the stand
 2. **The user was present and verified.** Flag bits 0 (UP) and 2 (UV) of authenticatorData must be set.
 3. **The signature is the passkey's.** P-256 ECDSA over `authenticatorData ‖ SHA-256(clientDataJSON)`, following EIP-7951's checks; any s is accepted, since authenticators don't normalize it.
 
-**One passkey check per transaction.** Only the wallet's first input (in the ledger's input order) carries the assertion. The wallet's other inputs check that an earlier input from the same script exists and pass: the ledger runs every script input's validator, so the transaction is only valid if that first one verified. Merging three deposits costs 0.729 + 2 × 0.004 ADA.
+**Half-size verification.** The check follows Antipa, Brown, Gallant, Lambert, Struik and Vanstone, "Accelerated verification of ECDSA signatures" (SAC 2005). It doesn't compute u1·G + u2·Q with 256-bit scalars. Instead, the wallet supplies the point R itself and a short pair (v1, v2) with v1 ≡ v2·u2 (mod n), both under 2¹²⁸, from the extended Euclidean algorithm on n and u2 stopped halfway. With t = v2·u1 mod n written as t0 + t1·2¹²⁸, the script checks
 
-**Inversions as hints.** Aiken v1.1.21 has no `expModInteger`, so the assertion carries s⁻¹ mod n and the affine point G + Q, and the verifier checks each with one multiplication (`s · w ≡ 1`, and the point against the Jacobian sum). This makes the plain-Aiken verifier cheaper than the hand-written UPLC in plutus-secp256r1:
+    t0·G + t1·G′ + v1·Q − v2·R = O,    G′ = 2¹²⁸·G (a constant)
+
+That's a four-point multiplication with 128-bit scalars: half the doublings. v2 is nonzero and below the prime n, so this holds exactly when R = u1·G + u2·Q, and R's x coordinate must equal r mod n. A wallet computes all of these hints off chain (`gen/p256_half.py`); a wrong hint makes the check fail, never pass.
+
+**One passkey check per transaction.** Only the wallet's first input (in the ledger's input order) carries the assertion. The wallet's other inputs check that an earlier input from the same script exists and pass: the ledger runs every script input's validator, so the transaction is only valid if that first one verified. Merging three deposits costs 0.365 + 2 × 0.004 ADA.
+
+**Inversions as hints.** Aiken v1.1.21 has no `expModInteger`, so the assertion also carries s⁻¹ mod n, checked with one multiplication (`s · w ≡ 1`). The table of the 15 sums of the four points is built in affine form, with its inversions batched into three more hints. The first version (`lib/p256.ak`, kept for comparison) used the same idea with full-size scalars:
 
 | P-256 verification alone (48 cases from plutus-secp256r1, all correct) | Execution fee | CPU | Memory |
 |---|---|---|---|
 | Hand-written UPLC with `expModInteger` (plutus-secp256r1) | 0.744 ADA | 3.20B | 8.89M |
 | Plain Aiken, square-and-multiply inversions (plutus-secp256r1) | 0.918 ADA | 4.06B | 10.84M |
-| **Plain Aiken with inversion hints (this repo, `lib/p256.ak`)** | **0.724 ADA** | 3.25B | 8.49M |
+| Plain Aiken with inversion hints (this repo's first version, `lib/p256.ak`) | 0.724 ADA | 3.25B | 8.49M |
+| **Half-size scalars with hints (this repo, `lib/p256h.ak`; its own 50 cases, below)** | **0.353 ADA** | 1.57B | 4.17M |
 | `verifyEcdsaSecp256k1Signature` builtin, for scale | 0.003 ADA | 43.3M | 1,710 |
 
 ## Measured (judge, pinned PV11 cost model)
 
 | Case | Result | CPU | Memory | Execution fee |
 |---|---|---|---|---|
-| Pay 10 ADA, change back to the wallet | Accepted | 3.33B | 8.52M | 732,072 lovelace |
-| Merge 3 deposits: first input | Accepted | 3.31B | 8.49M | 728,664 lovelace |
+| Pay 10 ADA, change back to the wallet | Accepted | 1.65B | 4.26M | 364,733 lovelace |
+| Merge 3 deposits: first input | Accepted | 1.65B | 4.27M | 364,873 lovelace |
 | Merge 3 deposits: each other input | Accepted | 19.5M | 45,315 | 4,022 lovelace |
 | Tampered signature | Rejected | — | — | — |
-| Pay, approved with a real passkey (Touch ID, Chrome 158 on macOS) | Accepted | 3.36B | 8.60M | 738,665 lovelace |
+| Pay, approved with a real passkey (Touch ID, Chrome 158 on macOS) | Accepted | 1.69B | 4.35M | 372,939 lovelace |
 
-The script is 3,726 bytes.
+The script is 3,429 bytes. With the first verifier the same cases cost 732,072, 728,664, 4,022 and 738,665 lovelace, and the script was 3,726 bytes.
+
+P-256 alone (`measure/p256h/`): the 6 conformance keys' valid and tampered signatures plus 20 fresh ones, all 50 correct. The 32 valid ones cost 346,876 to 357,467 lovelace, 353,419 on average (1.57B CPU, 4.17M memory). The script is 2,354 bytes.
 
 ## On preprod
 
-The wallet made real spends on Cardano's preprod testnet on 9 December 2026: one approved with a real passkey, and two with a software P-256 key that builds WebAuthn assertions the way a browser does. Each transaction was built with cardano-cli. Its intent was read back from the transaction body and signed, and the finished transaction went through the ledger's own script evaluator before it was submitted. [Koios](https://preprod.koios.rest) reports every script as valid.
+The wallet made real spends on Cardano's preprod testnet on 9 December 2026. The half-size version made two, with a software P-256 key that builds WebAuthn assertions the way a browser does. The first version made three: one approved with a real passkey, two with the software key. Each transaction was built with cardano-cli. Its intent was read back from the transaction body and signed, and the finished transaction went through the ledger's own script evaluator before it was submitted. [Koios](https://preprod.koios.rest) reports every script as valid.
 
 | Spend | Approved by | Transaction | Fee | Execution used |
 |---|---|---|---|---|
-| Pay 10 tADA, change back to the same address | **Touch ID, Chrome on macOS** | [e17c221d…](https://preprod.cardanoscan.io/transaction/e17c221d5b30423bf7e3312183f0afa21e04da4a4b3dbfaddc80567eb2143060) | 1,107,070 | 732,839 |
-| Pay 10 tADA, change back to the same address | Software key | [7ddec311…](https://preprod.cardanoscan.io/transaction/7ddec31140baff4ff5bb1bc209337657b5df7c4f67e4443d4f894f24ba626ceb) | 1,003,674 | 731,564 |
-| Merge that change with a second deposit | Software key | [648c6ba3…](https://preprod.cardanoscan.io/transaction/648c6ba3be7b1db8324797fbcd6b3f69f3f8cd2fe12e7ece3f72e9ce0e31d28e) | 1,013,850 | 724,868 + 4,023 |
+| **Half-size:** pay 10 tADA, change back to the same address | Software key | [b9102b56…](https://preprod.cardanoscan.io/transaction/b9102b563d88af3d0d5330ab1ac3c80db4c94f071dac01898bc1f30fb3fe624c) | **629,449** | 366,875 (1.66B CPU, 4.29M memory) |
+| **Half-size:** merge that change with a second deposit | Software key | [b9abfe13…](https://preprod.cardanoscan.io/transaction/b9abfe137eb587e62953deae08d17c15918f94017143a03bd3e02dd3c0f017ba) | **630,630** | 361,796 + 4,023 |
+| First version: pay 10 tADA, change back to the same address | **Touch ID, Chrome on macOS** | [e17c221d…](https://preprod.cardanoscan.io/transaction/e17c221d5b30423bf7e3312183f0afa21e04da4a4b3dbfaddc80567eb2143060) | 1,107,070 | 732,839 |
+| First version: pay 10 tADA | Software key | [7ddec311…](https://preprod.cardanoscan.io/transaction/7ddec31140baff4ff5bb1bc209337657b5df7c4f67e4443d4f894f24ba626ceb) | 1,003,674 | 731,564 |
+| First version: merge | Software key | [648c6ba3…](https://preprod.cardanoscan.io/transaction/648c6ba3be7b1db8324797fbcd6b3f69f3f8cd2fe12e7ece3f72e9ce0e31d28e) | 1,013,850 | 724,868 + 4,023 |
 
 Amounts in lovelace.
 
 **The Touch ID spend.** That wallet is bound to the throwaway passkey from the earlier test (`gen/real_assertion.json`). A local page asked Chrome for an assertion over the transaction's intent, `b0453a25…a275`, and Touch ID approved it. Its flags (0x1d) show user presence, user verification and a synced passkey. Chrome added its `other_keys_can_be_added_here` member to clientDataJSON; the limited verification reads only the prefix, so that passes. The fee is part of what the passkey approves, so it was fixed before signing: sized for a 320-byte clientDataJSON, it came to 3,476 lovelace over the minimum for the 243 bytes Chrome sent, with an execution budget about 16% over what was used. The page is [passkey-sign.html](https://github.com/cardanochest/post-quantum-cardano/blob/main/preprod/passkey-sign.html).
 
-Where the software-key payment's fee went:
+Where the half-size payment's fee went:
 
 | Part | Lovelace |
 |---|---|
-| Size: 155,381 + 44 × 782 bytes | 189,789 |
-| Execution, at the declared budget (3.5% over what it used) | 756,900 |
-| Reference script: 15 × 3,799 bytes | 56,985 |
-| **Total** | **1,003,674** |
+| Size: 155,381 + 44 × 923 bytes | 195,993 |
+| Execution, at the declared budget (3.3% over what it used) | 379,100 |
+| Reference script: 15 × 3,504 bytes | 52,560 |
+| Over the minimum (the fee was set with a placeholder assertion, before signing) | 1,796 |
+| **Total** | **629,449** |
 
-With a secp256r1 builtin, the P-256 part (0.724 ADA) would cost about what the secp256k1 builtin does (~0.003 ADA), the script would lose most of its size, and a spend would come to roughly 0.25 ADA. Just as important, it would free the 52% of a transaction's memory that one passkey check takes now, so a wallet spend could sit next to other scripts, such as a DEX swap.
+The first version's payment came to 1,003,674: size 189,789 (782 bytes), execution 756,900, reference script 56,985 (3,799 bytes).
 
-Wallet scripts: the Touch ID passkey's `f80719a2323f1608a4a5d01f5990edd8d6de54a5f3a99b23f3bb4fae`, the software key's `f8688ee735e8384f381efaa842a967ab289173483b99cf89edc215c9`. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
+With a secp256r1 builtin, the P-256 part (0.353 ADA) would cost about what the secp256k1 builtin does (~0.003 ADA), the script would lose most of its size, and a spend would come to roughly 0.25 ADA. Just as important, it would free the 26% of a transaction's memory that one passkey check takes now (52% with the first version), so a wallet spend could sit next to other scripts, such as a DEX swap.
+
+Wallet scripts: the half-size version with the software key, `772386dd8002e9f8621fa4c873a54f72c98f3129828e9f0093720e6f`; the first version's, the Touch ID passkey's `f80719a2323f1608a4a5d01f5990edd8d6de54a5f3a99b23f3bb4fae` and the software key's `f8688ee735e8384f381efaa842a967ab289173483b99cf89edc215c9`. The script embeds the passkey and the verifier, so the half-size version is a new address for the same key. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
 
 ## Notes for a wallet
 
 - **Computing the challenge:** [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet)'s `offchain/pdata.py` encodes Plutus Data exactly as `serialiseData` does and reproduces this wallet's challenges byte for byte, with this repository's domain tag.
-- **Reference script per wallet:** the script embeds the passkey, so each wallet deploys its own reference script once (a refundable deposit, roughly 17 ADA for 3.7 KB) or includes the script in every spend.
+- **Reference script per wallet:** the script embeds the passkey, so each wallet deploys its own reference script once (a refundable deposit, roughly 16 ADA for 3.5 KB) or includes the script in every spend.
 - **Relying party:** the passkey is scoped to one RP ID by the browser, and the validator doesn't check the RP ID hash or the origin. Use a dedicated RP ID for the wallet.
 - **Browsers:** the check needs clientDataJSON in the limited-verification order. Safari's order was changed to match it in WebKit bug 278347 (filed August 2024), so older Safari versions, and native apps that build clientDataJSON themselves, may produce assertions this validator rejects. A wallet that must support them would locate the challenge by index instead.
-- **Budget before signing:** the execution budget is part of the fee, and the fee is part of what the passkey approves, so a wallet fixes both before asking for approval and leaves room for the check's variation: 3.29B to 3.43B CPU across the preprod spends and dry runs.
+- **Budget before signing:** the execution budget is part of the fee, and the fee is part of what the passkey approves, so a wallet fixes both before asking for approval and leaves room for the check's variation: 1.63B to 1.69B CPU across the preprod spends, dry runs and judge cases (3.29B to 3.43B with the first version).
 - **Not post-quantum:** P-256 falls to a quantum computer like Ed25519 does. For that, see [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault).
 
 ## Tests
 
-`aiken check` runs 83 tests.
+`aiken check` runs 179 tests.
 
 - **Real passkey (3):** a throwaway passkey created with Touch ID in Chrome 158 on macOS approved the test payment (`gen/real_assertion.json`). The validator accepts it, and rejects it once the payment changes or for another wallet. Its flags show a synced passkey (user present, user verified, backup eligible, backed up), and its s is high, which the validator accepts as WebAuthn requires.
 - **Wallet (17):**
   - Accepted: a payment with change back to the same address, and three deposits merged with one passkey check.
   - Rejected: a changed amount, a redirected payment, an extra output, an added input, another passkey's valid approval, a validly signed approval without user verification, a validly signed registration ceremony (`webauthn.create`), validly signed but reordered clientDataJSON, tampered signatures and clientDataJSON, and wrong hints.
   - Fails: a first wallet input with `Delegate`, delegation to another script's input, and a missing own input.
-- **P-256 (60):** the 48 conformance cases of plutus-secp256r1 (valid low-s and high-s, tampered s, r, hash and key, s = 0, s = n), plus a wrong s⁻¹ and a wrong G + Q for each key.
+- **P-256, half-size (96):** the 48 conformance cases of plutus-secp256r1 (valid low-s and high-s, tampered s, r, hash and key, s = 0, s = n), each with the hints a wallet would compute, plus 8 kinds of wrong hint for each key (s⁻¹, R, its sign, v1, v2, and each batched inversion).
+- **P-256, first version (60):** the same 48 cases, plus a wrong s⁻¹ and a wrong G + Q for each key.
 - **base64url (3):** against Python's encoder.
 
 The other test assertions are built the way a browser and authenticator build them (authenticatorData with the RP ID hash, flags and counter; browser-ordered clientDataJSON; DER signature converted to r ‖ s), using PyCA `cryptography` with deterministic ECDSA.
@@ -105,7 +120,7 @@ The other test assertions are built the way a browser and authenticator build th
   - a transaction built on an unconfirmed parent must be signed again if the parent lands under another id.
 
   The [SLH-DSA wallet's v2](https://github.com/cardanochest/cardano-slh-dsa-wallet#what-the-signature-doesnt-cover) also signs the fee and validity range, which makes the signer's expiry binding. The transaction id stays open.
-- **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs.
+- **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs, and the mixed addition rejects a doubling instead of mis-adding it.
 
 ## Reproduce
 
@@ -125,6 +140,12 @@ uplc-judge import measure/wallet_spend.json --out wallet.flat.hex
 ```
 ```
 uplc-judge eval --program wallet.flat.hex --cases measure/cases.json
+```
+```
+uplc-judge import measure/p256h/p256h_entry.json --out p256h.flat.hex
+```
+```
+uplc-judge eval --program p256h.flat.hex --cases measure/p256h/cases.json
 ```
 ```
 uplc-judge import measure/p256/p256_entry.json --out p256.flat.hex
@@ -148,24 +169,44 @@ python3 gen/vectors.py sign intents.txt
 python3 gen/p256_cases.py gen/p256_vectors.json
 ```
 ```
+python3 gen/p256_half.py
+```
+```
+python3 gen/p256h_cases.py gen/p256_vectors.json
+```
+```
+python3 gen/p256h_judge.py gen/p256_vectors.json
+```
+```
 python3 gen/real_assertion.py
+```
+
+The wallet's judge inputs come from the ScriptContexts the tests trace. `gen/measure_cases.py` uses `offchain/pdata.py` from a [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet) checkout next to this one:
+
+```
+aiken check -m "wallet.{show_contexts}" > contexts.txt
+```
+```
+python3 gen/measure_cases.py contexts.txt
 ```
 
 ## Layout
 
 - `validators/wallet.ak`: the validator and its tests.
 - `lib/webauthn.ak`: the assertion check and base64url.
-- `lib/p256.ak`: P-256 ECDSA with inversion hints. `lib/p256_entry.ak` exposes it for the judge.
+- `lib/p256h.ak`: P-256 ECDSA with half-size scalars and hints, which the wallet uses. `lib/p256h_entry.ak` exposes it for the judge.
+- `lib/p256.ak`: the first version, with full-size scalars and inversion hints. `lib/p256_entry.ak` exposes it for the judge.
 - `lib/passkey_wallet.ak`: the signed challenge.
-- `lib/wallet_vectors.ak`, `lib/p256_conformance.ak`: generated test data and tests.
+- `lib/wallet_vectors.ak`, `lib/p256h_conformance.ak`, `lib/p256_conformance.ak`: generated test data and tests.
 - `lib/real_passkey.ak`: the real Touch ID assertion, generated from `gen/real_assertion.json`.
-- `gen/`: the generators and the P-256 vectors from plutus-secp256r1.
-- `measure/`: judge inputs and results for the wallet and for P-256 alone.
+- `gen/`: the generators, the half-size model and hint calculator (`p256_half.py`), and the P-256 vectors from plutus-secp256r1.
+- `measure/`: judge inputs and results for the wallet, for the half-size P-256 check (`p256h/`) and for the first version (`p256/`).
 
 ## Credits and sources
 
 - **W3C Web Authentication,** including the limited verification algorithm for clientDataJSON: https://w3c.github.io/webauthn/#clientdatajson-verification
 - **EIP-7951** (Carl Beekhuizen, Ulaş Erdoğan, Doğan Alpaslan): the P-256 verification rules.
+- **Adrian Antipa, Daniel Brown, Robert Gallant, Rob Lambert, René Struik and Scott Vanstone,** "Accelerated verification of ECDSA signatures", SAC 2005: the half-size verification.
 - **Prior art on other chains:** passkey smart accounts on Ethereum (ERC-4337, including Base's `webauthn-sol` and Daimo's `p256-verifier`), Stellar's native secp256r1 verification (Protocol 21) and Solana's SIMD-0075 precompile.
 - **CertiK,** "Security Considerations for Passkey-Based Web3 Wallets", on binding the challenge to the transaction.
 - **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
