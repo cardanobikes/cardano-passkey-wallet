@@ -2,7 +2,7 @@
 
 A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Face ID, Touch ID, Windows Hello or a security key instead of a seed phrase. It runs in Plutus V3 today, with no secp256r1 builtin. It's the working counterpart of the [plutus-secp256r1](https://github.com/cardanochest/plutus-secp256r1) builtin proposal.
 
-**Cost:** 0.732 ADA to execute a spend (3.33B CPU and 8.52M memory, 33% and 52% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.739 ADA). A whole spend should cost about 1 ADA in fees (estimate below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
+**Cost:** 0.732 ADA to execute a spend (3.33B CPU and 8.52M memory, 33% and 52% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.739 ADA). On Cardano's preprod testnet, a whole spend cost 1.00 ADA in fees, and a spend approved with Touch ID went through as well (below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
 
 Not audited. The passkeys in this repository are test keys.
 
@@ -45,18 +45,32 @@ The wallet's dApp asks the passkey to sign that 32-byte challenge with the stand
 
 The script is 3,726 bytes.
 
-## Fee estimate for a whole spend
+## On preprod
 
-Not measured on chain. Mainnet parameters (44 lovelace per byte plus 155,381; 15 lovelace per reference-script byte), a transaction of about 1 KB, the wallet as a reference script:
+The wallet made real spends on Cardano's preprod testnet on 9 December 2026: one approved with a real passkey, and two with a software P-256 key that builds WebAuthn assertions the way a browser does. Each transaction was built with cardano-cli. Its intent was read back from the transaction body and signed, and the finished transaction went through the ledger's own script evaluator before it was submitted. [Koios](https://preprod.koios.rest) reports every script as valid.
+
+| Spend | Approved by | Transaction | Fee | Execution used |
+|---|---|---|---|---|
+| Pay 10 tADA, change back to the same address | **Touch ID, Chrome on macOS** | [e17c221d…](https://preprod.cardanoscan.io/transaction/e17c221d5b30423bf7e3312183f0afa21e04da4a4b3dbfaddc80567eb2143060) | 1,107,070 | 732,839 |
+| Pay 10 tADA, change back to the same address | Software key | [7ddec311…](https://preprod.cardanoscan.io/transaction/7ddec31140baff4ff5bb1bc209337657b5df7c4f67e4443d4f894f24ba626ceb) | 1,003,674 | 731,564 |
+| Merge that change with a second deposit | Software key | [648c6ba3…](https://preprod.cardanoscan.io/transaction/648c6ba3be7b1db8324797fbcd6b3f69f3f8cd2fe12e7ece3f72e9ce0e31d28e) | 1,013,850 | 724,868 + 4,023 |
+
+Amounts in lovelace.
+
+**The Touch ID spend.** That wallet is bound to the throwaway passkey from the earlier test (`gen/real_assertion.json`). A local page asked Chrome for an assertion over the transaction's intent, `b0453a25…a275`, and Touch ID approved it. Its flags (0x1d) show user presence, user verification and a synced passkey. Chrome added its `other_keys_can_be_added_here` member to clientDataJSON; the limited verification reads only the prefix, so that passes. The fee is part of what the passkey approves, so it was fixed before signing: sized for a 320-byte clientDataJSON, it came to 3,476 lovelace over the minimum for the 243 bytes Chrome sent, with an execution budget about 16% over what was used. The page is [passkey-sign.html](https://github.com/cardanochest/post-quantum-cardano/blob/main/preprod/passkey-sign.html).
+
+Where the software-key payment's fee went:
 
 | Part | Lovelace |
 |---|---|
-| Size: 155,381 + 44 × ~1,000 | ~199,000 |
-| Execution (measured) | 732,072 |
-| Reference script: 15 × 3,726 | 55,890 |
-| **Total** | **~0.99 ADA** |
+| Size: 155,381 + 44 × 782 bytes | 189,789 |
+| Execution, at the declared budget (3.5% over what it used) | 756,900 |
+| Reference script: 15 × 3,799 bytes | 56,985 |
+| **Total** | **1,003,674** |
 
 With a secp256r1 builtin, the P-256 part (0.724 ADA) would cost about what the secp256k1 builtin does (~0.003 ADA), the script would lose most of its size, and a spend would come to roughly 0.25 ADA. Just as important, it would free the 52% of a transaction's memory that one passkey check takes now, so a wallet spend could sit next to other scripts, such as a DEX swap.
+
+Wallet scripts: the Touch ID passkey's `f80719a2323f1608a4a5d01f5990edd8d6de54a5f3a99b23f3bb4fae`, the software key's `f8688ee735e8384f381efaa842a967ab289173483b99cf89edc215c9`. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
 
 ## Notes for a wallet
 
@@ -64,6 +78,7 @@ With a secp256r1 builtin, the P-256 part (0.724 ADA) would cost about what the s
 - **Reference script per wallet:** the script embeds the passkey, so each wallet deploys its own reference script once (a refundable deposit, roughly 17 ADA for 3.7 KB) or includes the script in every spend.
 - **Relying party:** the passkey is scoped to one RP ID by the browser, and the validator doesn't check the RP ID hash or the origin. Use a dedicated RP ID for the wallet.
 - **Browsers:** the check needs clientDataJSON in the limited-verification order. Safari's order was changed to match it in WebKit bug 278347 (filed August 2024), so older Safari versions, and native apps that build clientDataJSON themselves, may produce assertions this validator rejects. A wallet that must support them would locate the challenge by index instead.
+- **Budget before signing:** the execution budget is part of the fee, and the fee is part of what the passkey approves, so a wallet fixes both before asking for approval and leaves room for the check's variation: 3.29B to 3.43B CPU across the preprod spends and dry runs.
 - **Not post-quantum:** P-256 falls to a quantum computer like Ed25519 does. For that, see [cardano-pq-vault](https://github.com/cardanochest/cardano-pq-vault).
 
 ## Tests
@@ -82,7 +97,7 @@ The other test assertions are built the way a browser and authenticator build th
 
 ## Limits
 
-- **Not yet run on a testnet.** One real device has been checked: Touch ID in Chrome on macOS. Safari, iOS, Android and security keys haven't.
+- **One real device.** Touch ID in Chrome on macOS has been checked, on preprod too. Safari, iOS, Android and security keys haven't. It hasn't run on mainnet.
 - **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs.
 
 ## Reproduce
@@ -150,6 +165,7 @@ python3 gen/real_assertion.py
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
 - **Aiken** and **aiken-lang/stdlib** (v3.1.0); **PyCA cryptography** for the test assertions.
 - **Ryun1 / improve.blue:** the `uplc-judge` and its pinned cost model.
+- **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts).
 - **This repository:** cardanochest (BIKES stake pool), author. Research, code and measurements were done with Claude (Anthropic) as an AI assistant.
 
 ## License
