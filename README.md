@@ -146,6 +146,7 @@ python3 gen/real_assertion.py
 - **EIP-7951** (Carl Beekhuizen, Ulaş Erdoğan, Doğan Alpaslan): the P-256 verification rules.
 - **Prior art on other chains:** passkey smart accounts on Ethereum (ERC-4337, including Base's `webauthn-sol` and Daimo's `p256-verifier`), Stellar's native secp256r1 verification (Protocol 21) and Solana's SIMD-0075 precompile.
 - **CertiK,** "Security Considerations for Passkey-Based Web3 Wallets", on binding the challenge to the transaction.
+- **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
 - **Aiken** and **aiken-lang/stdlib** (v3.1.0); **PyCA cryptography** for the test assertions.
 - **Ryun1 / improve.blue:** the `uplc-judge` and its pinned cost model.
