@@ -2,5 +2,6 @@
  "pay": true,
  "consolidate-first-input": true,
  "consolidate-other-input": true,
- "pay-tampered-signature": false
+ "pay-tampered-signature": false,
+ "pay-real-touch-id": true
 }

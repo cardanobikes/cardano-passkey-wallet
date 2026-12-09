@@ -2,7 +2,7 @@
 
 A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Face ID, Touch ID, Windows Hello or a security key instead of a seed phrase. It runs in Plutus V3 today, with no secp256r1 builtin. It's the working counterpart of the [plutus-secp256r1](https://github.com/cardanochest/plutus-secp256r1) builtin proposal.
 
-**Cost:** 0.732 ADA to execute a spend (3.33B CPU and 8.52M memory, 33% and 52% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. A whole spend should cost about 1 ADA in fees (estimate below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
+**Cost:** 0.732 ADA to execute a spend (3.33B CPU and 8.52M memory, 33% and 52% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.739 ADA). A whole spend should cost about 1 ADA in fees (estimate below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
 
 Not audited. The passkeys in this repository are test keys.
 
@@ -41,6 +41,7 @@ The wallet's dApp asks the passkey to sign that 32-byte challenge with the stand
 | Merge 3 deposits: first input | Accepted | 3.31B | 8.49M | 728,664 lovelace |
 | Merge 3 deposits: each other input | Accepted | 19.5M | 45,315 | 4,022 lovelace |
 | Tampered signature | Rejected | — | — | — |
+| Pay, approved with a real passkey (Touch ID, Chrome 158 on macOS) | Accepted | 3.36B | 8.60M | 738,665 lovelace |
 
 The script is 3,726 bytes.
 
@@ -66,8 +67,9 @@ With a secp256r1 builtin, the P-256 part (0.724 ADA) would cost about what the s
 
 ## Tests
 
-`aiken check` runs 80 tests.
+`aiken check` runs 83 tests.
 
+- **Real passkey (3):** a throwaway passkey created with Touch ID in Chrome 158 on macOS approved the test payment (`gen/real_assertion.json`). The validator accepts it, and rejects it once the payment changes or for another wallet. Its flags show a synced passkey (user present, user verified, backup eligible, backed up), and its s is high, which the validator accepts as WebAuthn requires.
 - **Wallet (17):**
   - Accepted: a payment with change back to the same address, and three deposits merged with one passkey check.
   - Rejected: a changed amount, a redirected payment, an extra output, an added input, another passkey's valid approval, a validly signed approval without user verification, a validly signed registration ceremony (`webauthn.create`), validly signed but reordered clientDataJSON, tampered signatures and clientDataJSON, and wrong hints.
@@ -75,11 +77,11 @@ With a secp256r1 builtin, the P-256 part (0.724 ADA) would cost about what the s
 - **P-256 (60):** the 48 conformance cases of plutus-secp256r1 (valid low-s and high-s, tampered s, r, hash and key, s = 0, s = n), plus a wrong s⁻¹ and a wrong G + Q for each key.
 - **base64url (3):** against Python's encoder.
 
-The test assertions are built the way a browser and authenticator build them (authenticatorData with the RP ID hash, flags and counter; browser-ordered clientDataJSON; DER signature converted to r ‖ s), using PyCA `cryptography` with deterministic ECDSA. No real authenticator has produced one yet.
+The other test assertions are built the way a browser and authenticator build them (authenticatorData with the RP ID hash, flags and counter; browser-ordered clientDataJSON; DER signature converted to r ‖ s), using PyCA `cryptography` with deterministic ECDSA.
 
 ## Limits
 
-- **Not yet run on a testnet,** and no assertion from a real device has been checked yet.
+- **Not yet run on a testnet.** One real device has been checked: Touch ID in Chrome on macOS. Safari, iOS, Android and security keys haven't.
 - **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs.
 
 ## Reproduce
@@ -122,6 +124,9 @@ python3 gen/vectors.py sign intents.txt
 ```
 python3 gen/p256_cases.py gen/p256_vectors.json
 ```
+```
+python3 gen/real_assertion.py
+```
 
 ## Layout
 
@@ -130,6 +135,7 @@ python3 gen/p256_cases.py gen/p256_vectors.json
 - `lib/p256.ak`: P-256 ECDSA with inversion hints. `lib/p256_entry.ak` exposes it for the judge.
 - `lib/passkey_wallet.ak`: the signed challenge.
 - `lib/wallet_vectors.ak`, `lib/p256_conformance.ak`: generated test data and tests.
+- `lib/real_passkey.ak`: the real Touch ID assertion, generated from `gen/real_assertion.json`.
 - `gen/`: the generators and the P-256 vectors from plutus-secp256r1.
 - `measure/`: judge inputs and results for the wallet and for P-256 alone.
 

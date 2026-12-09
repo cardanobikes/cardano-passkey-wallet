@@ -17,6 +17,7 @@ use cardano/address.{Address, from_script, from_verification_key, with_delegatio
 use cardano/assets.{from_lovelace}
 use cardano/script_context.{ScriptContext, Spending}
 use cardano/transaction.{Input, NoDatum, Output, Spend} as tx
+use real_passkey.{assertion_real, passkey_real}
 use wallet_vectors.{
   assertion_consolidate, assertion_create, assertion_no_uv, assertion_other_passkey, assertion_pay,
   assertion_reordered, passkey_1,
@@ -164,7 +165,22 @@ test show_contexts() {
     context(consolidate_tx(), ref_of(1), Authorize(assertion_consolidate())),
   )
   trace @"ctx_consolidate_2": cbor.serialise(context(consolidate_tx(), ref_of(2), Delegate))
+  trace @"ctx_pay_real": cbor.serialise(context(pay_tx(), ref_of(0), Authorize(assertion_real())))
   True
+}
+
+test accepts_a_real_touch_id_assertion() {
+  // A throwaway passkey, Touch ID in Chrome on macOS, approving the test payment.
+  wallet.spend(passkey_real, None, Authorize(assertion_real()), ref_of(0), pay_tx())
+}
+
+test real_assertion_rejects_a_changed_payment() {
+  let outputs = [key_output(payee_key, 11_000_000), wallet_output(38_500_000)]
+  !wallet.spend(passkey_real, None, Authorize(assertion_real()), ref_of(0), tx_with([wallet_input(0, 50_000_000)], outputs))
+}
+
+test real_assertion_rejects_another_wallet() {
+  !wallet.spend(passkey_1, None, Authorize(assertion_real()), ref_of(0), pay_tx())
 }
 
 test pays_with_change_back_to_the_wallet() {

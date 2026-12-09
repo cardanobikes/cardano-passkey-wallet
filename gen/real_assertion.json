@@ -1,0 +1,7 @@
+{
+ "note": "Throwaway passkey created with Touch ID in Chrome 158 on macOS (platform authenticator, RP ID localhost), approving the wallet's test payment.",
+ "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZRgi4_zyB1yycvONPMdwrxQ97jV3QAztH92kbLY25lut4ba7tt1151MoDQdb_d6tPRRFPxB36BvE_hWCGxc46A",
+ "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MdAAAAAA",
+ "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiVm95dEhGQkZ4Mi1FZUlRRkZZaC1FZU1PalpYZFVVclAyQWJZYXY3c1pFWSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODAwMCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+ "signature": "MEUCIG9Rp96PUr99THg4cjg6D3QI7lb5DfIGYWRd6EUOu1rfAiEAw5fzpGzl6z11rkEsMg2THfi27SIGPlKHpaU2_nZoJX0"
+}
