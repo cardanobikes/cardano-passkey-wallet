@@ -1,0 +1,11 @@
+name = "cardanochest/cardano-passkey-wallet"
+version = "0.0.0"
+compiler = "v1.1.21"
+plutus = "v3"
+license = "Apache-2.0"
+description = "Passkey (WebAuthn, P-256) controlled script wallet for Cardano, verified in Plutus V3 without a secp256r1 builtin"
+
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "v3.1.0"
+source = "github"

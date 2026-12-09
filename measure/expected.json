@@ -1,0 +1,6 @@
+{
+ "pay": true,
+ "consolidate-first-input": true,
+ "consolidate-other-input": true,
+ "pay-tampered-signature": false
+}
