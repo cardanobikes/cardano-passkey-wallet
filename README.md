@@ -60,6 +60,7 @@ With a secp256r1 builtin, the P-256 part (0.724 ADA) would cost about what the s
 
 ## Notes for a wallet
 
+- **Computing the challenge:** [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet)'s `offchain/pdata.py` encodes Plutus Data exactly as `serialiseData` does and reproduces this wallet's challenges byte for byte, with this repository's domain tag.
 - **Reference script per wallet:** the script embeds the passkey, so each wallet deploys its own reference script once (a refundable deposit, roughly 17 ADA for 3.7 KB) or includes the script in every spend.
 - **Relying party:** the passkey is scoped to one RP ID by the browser, and the validator doesn't check the RP ID hash or the origin. Use a dedicated RP ID for the wallet.
 - **Browsers:** the check needs clientDataJSON in the limited-verification order. Safari's order was changed to match it in WebKit bug 278347 (filed August 2024), so older Safari versions, and native apps that build clientDataJSON themselves, may produce assertions this validator rejects. A wallet that must support them would locate the challenge by index instead.
