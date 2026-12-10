@@ -1,5 +1,7 @@
 # cardano-passkey-wallet
 
+**Current version: [v3, the BIKES wallet](#v3-the-bikes-wallet)** (domain tag `BIKES/passkey-wallet/v3`), run on preprod on 10 December 2026. v1 and v2 below are unchanged.
+
 A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Face ID, Touch ID, Windows Hello or a security key instead of a seed phrase. It runs in Plutus V3 today, with no secp256r1 builtin. It's the working counterpart of the [plutus-secp256r1](https://github.com/cardanobikes/plutus-secp256r1) builtin proposal.
 
 **Cost:** 0.365 ADA to execute a spend (1.65B CPU and 4.26M memory, 16% and 26% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. The P-256 check uses half-size scalars (below); the first version cost 0.732 ADA. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.373 ADA). On Cardano's preprod testnet a whole spend costs 0.63 ADA in fees (1.00 with the first version), and a spend approved with Touch ID went through as well (below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
@@ -133,6 +135,48 @@ A Touch ID approval of a v2 spend hasn't been run; the challenge is the same 32 
 - Rejected: a tampered signature, another passkey, a v1 approval, a changed fee, validity range, withdrawal, donation, pool or vote, a check without an approval, minting and proposing.
 - A run that checks costs 1.69–1.74B CPU and 4.35–4.47M memory (0.373–0.382 ADA). The script is 3,749 bytes without the key.
 
+## v3: the BIKES wallet
+
+v3 is v2 with the BIKES domain tag, `BIKES/passkey-wallet/v3`. The logic, the costs and the rules are v2's; the script hash is new, and a v2 signature doesn't verify under v3 (test case `pay-v2-signature`). v1 and v2 stay as they are, so their preprod wallets and test vectors still check.
+
+- **Signed message:** `blake2b_256("BIKES/passkey-wallet/v3" ‖ serialiseData([input refs, outputs, fee, mint, certificates, withdrawals, validity range, votes, proposals, treasury donation]))`
+- **Script:** `validators/wallet_v3.ak` with `lib/passkey_wallet_v3.ak` (`wallet_v3.wallet_v3.else` in `plutus.json`). v1 and v2 compile to the same bytes as before.
+- **Tests:** `gen/make_vectors_v3.py` writes `measure/v3/`: v2's cases plus `pay-v2-signature`, 29 in all. The judge agrees with the model on every one. A payment's checking run: 1.70B CPU, 4.37M memory, 0.374 ADA.
+
+### v3 on preprod (10 December 2026)
+
+The same cycle as v2, with a new key. [Koios](https://preprod.koios.rest) reports every script as valid.
+
+| Transaction | Run that checks | Block | Fee | Execution used |
+|---|---|---|---|---|
+| Register the stake credential, delegate to a pool, register as a DRep, delegate the wallet's votes to it | Certificate 0 | 5,513,455 | 691,152 | 1.73B CPU, 4.45M memory (381,910); 3 runs defer (8,456) |
+| Withdraw 0 and vote Abstain on an InfoAction as the DRep | Withdrawal | 5,513,458 | 663,413 | 1.70B CPU, 4.40M memory (376,848); 1 run defers (7,566) |
+| Spend 100 tADA, retire the DRep, deregister (502 tADA of deposits back) | Wallet input | 5,513,463 | 673,850 | 1.71B CPU, 4.41M memory (377,173); 2 runs defer (4,656) |
+
+Amounts in lovelace.
+
+Transactions:
+- Setup (reference script, 100 tADA to the wallet; funding key): [f6e9f3f9…](https://preprod.cardanoscan.io/transaction/f6e9f3f9e6568cbf5db1baaf3de45ed80a1c75e801ab5be4b8ead7da7f112a77)
+- Certificates: [5d9da91e…](https://preprod.cardanoscan.io/transaction/5d9da91e932b9721d5495cdb8edd35324cfd6c909bcf2462290076567156a191)
+- Withdraw and vote: [8d1ec53d…](https://preprod.cardanoscan.io/transaction/8d1ec53d4a33a8ccc3d5c3b79ce90559da811d9138a4d6088a52d470aa677544)
+- Spend and deregister: [f0dea190…](https://preprod.cardanoscan.io/transaction/f0dea190cb89ed042fc76ed4f2db1943d7fcc74e34d62c940b5641bb5caf1e89)
+
+The v3 script is `ba59c8f5131b15557319ec6fde5661e381e78a79da045d01ddc32996` (3,816 bytes with its key). Wallet address `addr_test1xza9nj84zvd324tnr8kxlhjkv83creu208dqghgpmhpjn946t8y02ycmz42hxx0vdl09vc0rs8nc57w6q3wsrhwr9xtqd56sjn`, stake address `stake_test17za9nj84zvd324tnr8kxlhjkv83creu208dqghgpmhpjn9s7q3d8f`. The harness is [post-quantum-cardano/preprod](https://github.com/cardanobikes/post-quantum-cardano/tree/main/preprod) (`cw3.py live-compact passkey3`).
+
+This run used a software P-256 key; a Touch ID passkey works the same way (cw2.py's `touchid2-*` steps, with the v3 script).
+
+Rebuild and check v3 (export `wallet_v3.wallet_v3.else` from `plutus.json` as `measure/v3/wallet_v3.json`):
+
+```
+python3 gen/make_vectors_v3.py
+```
+```
+uplc-judge import measure/v3/wallet_v3.json --out wallet_v3.flat.hex
+```
+```
+uplc-judge eval --program wallet_v3.flat.hex --cases measure/v3/cases.json
+```
+
 ## Notes for a wallet
 
 - **Computing the challenge:** [cardano-falcon-wallet](https://github.com/cardanobikes/cardano-falcon-wallet)'s `offchain/pdata.py` encodes Plutus Data exactly as `serialiseData` does and reproduces this wallet's challenges byte for byte, with this repository's domain tag.
@@ -252,6 +296,7 @@ uplc-judge eval --program wallet_v2.flat.hex --cases measure/v2/cases.json
 
 ## Layout
 
+- `validators/wallet_v3.ak`, `lib/passkey_wallet_v3.ak`, `gen/make_vectors_v3.py`, `measure/v3/`: v3, the BIKES wallet.
 - `validators/wallet.ak`: the validator and its tests. `validators/wallet_v2.ak`: v2, with `lib/passkey_wallet_v2.ak` (the challenge and which run checks).
 - `lib/webauthn.ak`: the assertion check and base64url.
 - `lib/p256h.ak`: P-256 ECDSA with half-size scalars and hints, which the wallet uses. `lib/p256h_entry.ak` exposes it for the judge.
