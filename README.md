@@ -4,6 +4,8 @@ A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Fa
 
 **Cost:** 0.365 ADA to execute a spend (1.65B CPU and 4.26M memory, 16% and 26% of a transaction's limits), measured with a full ScriptContext on improve.blue's `uplc-judge` and its pinned PV11 cost model. The P-256 check uses half-size scalars (below); the first version cost 0.732 ADA. **Checked with a real passkey:** Touch ID in Chrome on macOS approved the test payment, and the validator accepts it (0.373 ADA). On Cardano's preprod testnet a whole spend costs 0.63 ADA in fees (1.00 with the first version), and a spend approved with Touch ID went through as well (below). With a secp256r1 builtin, execution would drop to roughly 0.01 ADA.
 
+**v2** makes the same passkey the wallet's stake credential and DRep credential too, and the challenge also covers the fee and the validity range. On preprod it registered, delegated, withdrew, voted and deregistered, in three transactions of 0.66–0.69 ADA ([below](#v2-one-passkey-for-spending-stake-and-drep)).
+
 Not audited. The passkeys in this repository are test keys.
 
 ## How it works
@@ -86,6 +88,51 @@ With a secp256r1 builtin, the P-256 part (0.353 ADA) would cost about what the s
 
 Wallet scripts: the half-size version with the software key, `772386dd8002e9f8621fa4c873a54f72c98f3129828e9f0093720e6f`; the first version's, the Touch ID passkey's `f80719a2323f1608a4a5d01f5990edd8d6de54a5f3a99b23f3bb4fae` and the software key's `f8688ee735e8384f381efaa842a967ab289173483b99cf89edc215c9`. The script embeds the passkey and the verifier, so the half-size version is a new address for the same key. The harness and a full record of the run are in [post-quantum-cardano/preprod](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod).
 
+## v2: one passkey for spending, stake and DRep
+
+`validators/wallet_v2.ak` carries the same logic as [cardano-slh-dsa-wallet's v2](https://github.com/cardanochest/cardano-slh-dsa-wallet#v2-one-post-quantum-key-for-spending-stake-and-drep), around the passkey check:
+
+- **One script for every credential.** The script hash is the wallet's payment, stake and DRep credential. A single `else` handler runs for spending, withdrawals, certificates and votes, and refuses minting and proposing.
+- **The challenge** the passkey approves:
+
+  `blake2b_256("cardanochest/passkey-wallet/v2" ‖ serialiseData([input refs, outputs, fee, mint, certificates, withdrawals, validity range, votes, proposals, treasury donation]))`
+
+  It's built from the raw ScriptContext with builtins (`lib/passkey_wallet_v2.ak`), so the signed bytes are exactly the ledger's TxInfo fields.
+- **One passkey check per transaction.**
+  - If the transaction spends from the wallet, the wallet's first input checks the passkey.
+  - Otherwise the first entry in the transaction's redeemers whose credential is the wallet's checks it.
+  - Every other run carries `Delegate` and defers, for 18.8–35.1M CPU.
+- **Budget before approval.** The fee was already part of what v1's passkey approved; v2 also signs it explicitly. The check took 1.66–1.73B CPU and 4.32–4.48M memory over 30 assertions on the ledger, so a wallet declares 1.78B and 4.6M.
+
+### v2 on preprod
+
+On 9 December 2026, with the software P-256 key, three transactions did the whole cycle. Fees and deposits were paid by a separate funding key, except in the last transaction, which the wallet paid itself. [Koios](https://preprod.koios.rest) reports every script as valid.
+
+| Transaction | Run that checks the passkey | Block | Fee | Execution used |
+|---|---|---|---|---|
+| Register the stake credential, delegate to a pool, register as a DRep, delegate the wallet's votes to it | Certificate 0 | 5,511,017 | 691,433 | 1.72B CPU, 4.41M memory (378,378); three certificates defer (8,456 each) |
+| Withdraw 0 and vote Abstain on an InfoAction as the DRep | Withdrawal | 5,511,018 | 663,694 | 1.71B, 4.42M (378,089); the vote defers (7,566) |
+| Spend 100 tADA, retire the DRep, deregister (502 tADA of deposits back) | Wallet input | 5,511,019 | 673,955 | 1.71B, 4.40M (377,120); two certificates defer (4,656 each) |
+
+Amounts in lovelace.
+
+Transactions:
+- Certificates: [cd0df666…](https://preprod.cardanoscan.io/transaction/cd0df666cb5cf662a1c22b45c21dc21e1ff92b1e8347b5f9c8f375bd80b71f8c)
+- Withdraw and vote: [ed2efd14…](https://preprod.cardanoscan.io/transaction/ed2efd14c3a8aa482fc521dee78606db90ffd826ec0ff3e893a2c79bde23e942)
+- Spend and deregister: [e4b35e55…](https://preprod.cardanoscan.io/transaction/e4b35e5525cc2b187c6ff20ff79d075c8ae32a69c1fd785599ddad6496b763db)
+- Setup (reference script, 100 tADA to the wallet): [19bbfd7f…](https://preprod.cardanoscan.io/transaction/19bbfd7fc598cc9a41d2abe13afddcc4af77aa81fe67b1d86e512470bcfceef2)
+
+Koios records the vote (DRep `drep1ydwskamu506kuugr9uvj6xqczw80dh4cuwrem7n777dv57s9l350t`, Abstain). Afterwards the node shows neither the stake address nor the DRep. The online evaluator's costs matched the offline ones exactly. The v2 script with the software key is `5d0b777ca3f56e71032f192d1818138ef6deb8e3879dfa7ef79aca7a` (3,823 bytes). The harness is `preprod/cw2.py` in [post-quantum-cardano](https://github.com/cardanochest/post-quantum-cardano/tree/main/preprod) (`live-compact passkey2`).
+
+A Touch ID approval of a v2 spend hasn't been run; the challenge is the same 32 bytes, so it goes through the same `passkey-sign.html` page.
+
+### v2 tests
+
+`gen/make_vectors_v2.py` builds the same 28 cases as the SLH-DSA wallet's v2, with two fresh P-256 keys and assertions built the way a browser builds them, and a Python model of the validator. The judge agrees on all 28 (`measure/v2/`).
+- Accepted: a payment, both certificate transactions (the first certificate checks, the second defers), a withdrawal, a vote, a spend that deregisters (the spend checks, the certificates defer, with or without an approval), and another script's spend and withdrawal in the same transaction.
+- Rejected: a tampered signature, another passkey, a v1 approval, a changed fee, validity range, withdrawal, donation, pool or vote, a check without an approval, minting and proposing.
+- A run that checks costs 1.69–1.74B CPU and 4.35–4.47M memory (0.373–0.382 ADA). The script is 3,749 bytes without the key.
+
 ## Notes for a wallet
 
 - **Computing the challenge:** [cardano-falcon-wallet](https://github.com/cardanochest/cardano-falcon-wallet)'s `offchain/pdata.py` encodes Plutus Data exactly as `serialiseData` does and reproduces this wallet's challenges byte for byte, with this repository's domain tag.
@@ -113,13 +160,14 @@ The other test assertions are built the way a browser and authenticator build th
 ## Limits
 
 - **One real device.** Touch ID in Chrome on macOS has been checked, on preprod too. Safari, iOS, Android and security keys haven't. It hasn't run on mainnet.
-- **What the signature doesn't cover.** The wallet signs input references and outputs only. Until a spend is confirmed, anyone who sees it can rebuild it under another transaction id, with their own collateral, another validity interval or added metadata, and the script still accepts it. This was shown on preprod for the SLH-DSA wallet, which signs the same message shape, and for cardano-pq-vault. The funds still go only where the outputs say. But:
+- **What the signature doesn't cover (v1).** The v1 wallet signs input references and outputs only. Until a spend is confirmed, anyone who sees it can rebuild it under another transaction id, with their own collateral, another validity interval or added metadata, and the script still accepts it. This was shown on preprod for the SLH-DSA wallet, which signs the same message shape, and for cardano-pq-vault. The funds still go only where the outputs say. But:
   - the transaction id isn't fixed until the spend is confirmed;
   - a signed spend doesn't expire;
   - metadata isn't covered;
   - a transaction built on an unconfirmed parent must be signed again if the parent lands under another id.
 
-  The [SLH-DSA wallet's v2](https://github.com/cardanochest/cardano-slh-dsa-wallet#what-the-signature-doesnt-cover) also signs the fee and validity range, which makes the signer's expiry binding. The transaction id stays open.
+  v2 (above) also signs the fee and validity range, which makes the signer's expiry binding; the SLH-DSA wallet's v2, which signs the same fields, was re-wrapped on preprod to show it ([results](https://github.com/cardanochest/cardano-slh-dsa-wallet#what-the-signature-doesnt-cover)). The transaction id stays open.
+- **Governance (v2).** A passkey DRep protects that DRep's votes only as well as P-256 does, which a quantum computer breaks; delegators' own stake keys still decide where voting power points.
 - **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs, and the mixed addition rejects a doubling instead of mis-adding it.
 
 ## Reproduce
@@ -190,9 +238,21 @@ aiken check -m "wallet.{show_contexts}" > contexts.txt
 python3 gen/measure_cases.py contexts.txt
 ```
 
+v2 (writes `measure/v2/`; export `wallet_v2.wallet_v2.else` from `plutus.json` as `measure/v2/wallet_v2.json`):
+
+```
+python3 gen/make_vectors_v2.py
+```
+```
+uplc-judge import measure/v2/wallet_v2.json --out wallet_v2.flat.hex
+```
+```
+uplc-judge eval --program wallet_v2.flat.hex --cases measure/v2/cases.json
+```
+
 ## Layout
 
-- `validators/wallet.ak`: the validator and its tests.
+- `validators/wallet.ak`: the validator and its tests. `validators/wallet_v2.ak`: v2, with `lib/passkey_wallet_v2.ak` (the challenge and which run checks).
 - `lib/webauthn.ak`: the assertion check and base64url.
 - `lib/p256h.ak`: P-256 ECDSA with half-size scalars and hints, which the wallet uses. `lib/p256h_entry.ak` exposes it for the judge.
 - `lib/p256.ak`: the first version, with full-size scalars and inversion hints. `lib/p256_entry.ak` exposes it for the judge.
@@ -200,7 +260,7 @@ python3 gen/measure_cases.py contexts.txt
 - `lib/wallet_vectors.ak`, `lib/p256h_conformance.ak`, `lib/p256_conformance.ak`: generated test data and tests.
 - `lib/real_passkey.ak`: the real Touch ID assertion, generated from `gen/real_assertion.json`.
 - `gen/`: the generators, the half-size model and hint calculator (`p256_half.py`), and the P-256 vectors from plutus-secp256r1.
-- `measure/`: judge inputs and results for the wallet, for the half-size P-256 check (`p256h/`) and for the first version (`p256/`).
+- `measure/`: judge inputs and results for the wallet (`v2/` for v2), for the half-size P-256 check (`p256h/`) and for the first version (`p256/`).
 
 ## Credits and sources
 
@@ -211,6 +271,7 @@ python3 gen/measure_cases.py contexts.txt
 - **CertiK,** "Security Considerations for Passkey-Based Web3 Wallets", on binding the challenge to the transaction.
 - **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
+- **IntersectMBO** `plutus-ledger-api`: the Plutus V3 ScriptContext, certificate and voter encodings v2 reads.
 - **Aiken** and **aiken-lang/stdlib** (v3.1.0); **PyCA cryptography** for the test assertions.
 - **Ryun1 / improve.blue:** the `uplc-judge` and its pinned cost model.
 - **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts).
