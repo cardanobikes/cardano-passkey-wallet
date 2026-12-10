@@ -1,4 +1,4 @@
-name = "cardanochest/cardano-passkey-wallet"
+name = "cardanobikes/cardano-passkey-wallet"
 version = "0.0.0"
 compiler = "v1.1.21"
 plutus = "v3"

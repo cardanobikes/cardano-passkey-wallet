@@ -1,5 +1,5 @@
 //// Entry point for measuring the half-size P-256 verifier on its own with the judge, in the
-//// argument layout of cardanochest/plutus-secp256r1 plus the hints:
+//// argument layout of cardanobikes/plutus-secp256r1 plus the hints:
 //// pk (64 bytes, x || y), hash (32 bytes), sig (64 bytes, r || s), then w, rx, ry, v1, v2, i1, i2, i3.
 
 use aiken/builtin

@@ -1,5 +1,5 @@
 //// Entry point for measuring the hint-based P-256 verifier on its own with the judge, in the
-//// argument layout of cardanochest/plutus-secp256r1 plus the two hints:
+//// argument layout of cardanobikes/plutus-secp256r1 plus the two hints:
 //// pk (64 bytes, x || y), hash (32 bytes), sig (64 bytes, r || s), w = s^-1 mod n, G + Q (x, y).
 
 use aiken/builtin
