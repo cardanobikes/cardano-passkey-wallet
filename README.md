@@ -1,6 +1,6 @@
 # cardano-passkey-wallet
 
-**Current version: [v3, the BIKES wallet](#v3-the-bikes-wallet)** (domain tag `BIKES/passkey-wallet/v3`), run on preprod on 10 December 2026. v1 and v2 below are unchanged.
+**Current version: [v4, gated on the quantum canary, with a post-quantum recovery key](#v4-gated-on-the-quantum-canary-with-a-post-quantum-recovery-key)** (domain tag `BIKES/passkey-wallet/v4`). It ran on preprod on 11 December 2026. v1, v2 and v3 below are unchanged.
 
 A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Face ID, Touch ID, Windows Hello or a security key instead of a seed phrase. It runs in Plutus V3 today, with no secp256r1 builtin. It's the working counterpart of the [plutus-secp256r1](https://github.com/cardanobikes/plutus-secp256r1) builtin proposal.
 
@@ -177,6 +177,79 @@ uplc-judge import measure/v3/wallet_v3.json --out wallet_v3.flat.hex
 uplc-judge eval --program wallet_v3.flat.hex --cases measure/v3/cases.json
 ```
 
+## v4: gated on the quantum canary, with a post-quantum recovery key
+
+P-256 falls to the same quantum attack as Cardano's own Ed25519 keys. v4 makes the passkey path depend on the BIKES quantum canary ([cardano-quantum-canary](https://github.com/cardanobikes/cardano-quantum-canary)). It also adds a hash-based WOTS+C recovery key, so the wallet still has a way out once the passkey path closes.
+
+- **Parameters:** `wallet_v4(passkey, canary, recovery)`.
+  - `passkey`: the 64-byte P-256 key.
+  - `canary`: the canary's token policy.
+  - `recovery`: a 48-byte WOTS+C public key (RFC 8554 framing, SHA-256, w = 16, 64 chains, no checksum, digit sum 640). The verifier is `lib/wotsc.ak`, from [aiken-wots-c](https://github.com/cardanobikes/aiken-wots-c) via cardano-pq-vault.
+- **Signed message:** v3's fields under the tag `BIKES/passkey-wallet/v4`. A v3 approval is refused.
+- **`Authorize(assertion)`** (constructor 0): v3's passkey check. It also needs a reference input holding exactly one canary token (empty name).
+  - Claiming the canary burns the token. Once someone shows they can break secp256k1, the passkey path closes for every v4 wallet at once.
+- **`Recover(signature)`** (constructor 2): a 2,080-byte WOTS+C signature over the same message. It works with or without the canary.
+  - No output may pay to the wallet's payment credential. Recovery empties the wallet, so the one-time key is never needed again.
+  - Use it once: sweep every UTxO, and deregister the stake and DRep credentials, in one transaction to a fresh wallet. A second signature from the same key would let others forge.
+- **`Delegate`** (constructor 1): every other run of the script in the transaction defers to the checking run, as in v2 and v3. `Delegate` on the checking run fails.
+- **Script:** `validators/wallet_v4.ak`, `lib/passkey_wallet_v4.ak` and `lib/wotsc.ak`.
+  - 5,154 bytes unapplied (v3: 3,745).
+  - v1, v2 and v3 compile to the same bytes as before.
+
+### v4 tests
+
+`gen/make_vectors_v4.py` writes `measure/v4/`: 23 cases, with two fresh P-256 test keys and two deterministic WOTS+C test keys. The judge agrees with the model on all 23 (`measure/v4/result.json`).
+
+- **Accepted:**
+  - a passkey payment with the canary;
+  - a recovery sweep of two wallet inputs with deregistration, with and without the canary;
+  - a recovery withdrawal;
+  - a passkey withdrawal;
+  - the deferring runs.
+- **Refused:**
+  - the passkey without the canary;
+  - a fake canary (quantity 2, other policy, other name);
+  - a tampered or other-key assertion;
+  - a v3 assertion;
+  - `Delegate` on the checking run;
+  - a recovery signature on a transaction that pays back to the wallet;
+  - a tampered, short, other-key or other-transaction recovery signature;
+  - minting.
+
+| Checking run | CPU | Memory | ADA |
+|---|---|---|---|
+| Passkey payment (with canary) | 1.67B | 4.25M | 0.366 |
+| Recovery sweep | 471M | 1.12M | 0.099 |
+| Recovery withdrawal | 440M | 1.12M | 0.096 |
+| Deferring run | 29M | 78K | 0.007 |
+
+### v4 on preprod (11 December 2026)
+
+- **Parameters:** a software P-256 test key, the real canary v2 (policy `742cfbac…`, unclaimed) and a fresh WOTS+C key.
+- **Script:** `a15aa8f267fbae1b872c859c00de343571000edd9f2efcff9163268c` (5,313 bytes applied).
+
+| Step | Transaction | Fee |
+|---|---|---|
+| Setup: reference script, 100 tADA to the wallet | `cea687718b57ddfb0a2e64e1b5967d06f10b295a69921b76f5986f871f46b5f3` | |
+| Passkey payment of 10 tADA, canary as reference input | `57bd189e9061082ff0dcf25e96aa390345e64bc1a00188c81bb96b93ef58e4ca` | 0.714 ADA (1.70B / 4.30M used) |
+| Recovery sweep of the change to a key address, no canary | `0105ac8c20402385229df612f6d53b5c2606c5f890c32771773b09e8ef91bf72` | 0.474 ADA (430M / 1.10M used) |
+
+- **Fees** follow the declared budgets (2B / 5M and 600M / 1.4M), not the units used.
+- **Refusal:** the node's evaluator refused a passkey payment without the canary reference input (script failure); the same payment with the canary evaluated.
+- **Harness:** [post-quantum-cardano/preprod](https://github.com/cardanobikes/post-quantum-cardano/tree/main/preprod) `pk4run.py`; record `2026-12-11-pk4.json`.
+
+Rebuild and check v4 (export `wallet_v4.wallet_v4.else` from `plutus.json` as `measure/v4/wallet_v4.json`):
+
+```
+python3 gen/make_vectors_v4.py
+```
+```
+uplc-judge import measure/v4/wallet_v4.json --out wallet_v4.flat.hex
+```
+```
+uplc-judge eval --program wallet_v4.flat.hex --cases measure/v4/cases.json
+```
+
 ## Notes for a wallet
 
 - **Computing the challenge:** [cardano-falcon-wallet](https://github.com/cardanobikes/cardano-falcon-wallet)'s `offchain/pdata.py` encodes Plutus Data exactly as `serialiseData` does and reproduces this wallet's challenges byte for byte, with this repository's domain tag.
@@ -296,6 +369,7 @@ uplc-judge eval --program wallet_v2.flat.hex --cases measure/v2/cases.json
 
 ## Layout
 
+- `validators/wallet_v4.ak`, `lib/passkey_wallet_v4.ak`, `lib/wotsc.ak`, `gen/make_vectors_v4.py`, `gen/wotsc_ref.py`, `measure/v4/`: v4, canary-gated, with the WOTS+C recovery key.
 - `validators/wallet_v3.ak`, `lib/passkey_wallet_v3.ak`, `gen/make_vectors_v3.py`, `measure/v3/`: v3, the BIKES wallet.
 - `validators/wallet.ak`: the validator and its tests. `validators/wallet_v2.ak`: v2, with `lib/passkey_wallet_v2.ak` (the challenge and which run checks).
 - `lib/webauthn.ak`: the assertion check and base64url.
@@ -317,6 +391,8 @@ uplc-judge eval --program wallet_v2.flat.hex --cases measure/v2/cases.json
 - **HarmonicLabs/winternitz-vault:** the first Winternitz vault on Cardano. It signs the serialised inputs and outputs instead of the transaction id, the approach this repository also takes: https://github.com/HarmonicLabs/winternitz-vault
 - **Signed intents and domain separation:** the Cardano Developer Portal's guidance on signature domain separation.
 - **IntersectMBO** `plutus-ledger-api`: the Plutus V3 ScriptContext, certificate and voter encodings v2 reads.
+- **WOTS+C** (v4's recovery key): Hülsing, Kudinov, Ronen and Yogev, "SPHINCS+C: Compressing SPHINCS+ With (Almost) No Cost", IEEE S&P 2023; LM-OTS framing from RFC 8554 (McGrew, Curcio, Fluhrer). The verifier comes from [aiken-wots-c](https://github.com/cardanobikes/aiken-wots-c) as used in [cardano-pq-vault](https://github.com/cardanobikes/cardano-pq-vault). `gen/wotsc_ref.py` is the Python reference written for the improve.blue #50 proposal.
+- **Quantum canary:** [cardano-quantum-canary](https://github.com/cardanobikes/cardano-quantum-canary) and the prior work credited there.
 - **Aiken** and **aiken-lang/stdlib** (v3.1.0); **PyCA cryptography** for the test assertions.
 - **Ryun1 / improve.blue:** the `uplc-judge` and its pinned cost model.
 - **IntersectMBO** cardano-node and cardano-cli, **IOG**'s Mithril (which bootstrapped the preprod node) and **Koios** (an independent check that the preprod transactions landed with valid scripts).
