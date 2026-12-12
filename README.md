@@ -8,6 +8,8 @@ A Cardano script wallet controlled by a passkey (WebAuthn, P-256): spend with Fa
 
 **v2** makes the same passkey the wallet's stake credential and DRep credential too, and the challenge also covers the fee and the validity range. On preprod it registered, delegated, withdrew, voted and deregistered, in three transactions of 0.66–0.69 ADA ([below](#v2-one-passkey-for-spending-stake-and-drep)).
 
+**v4** puts the passkey path behind the BIKES quantum canary. It also adds a hash-based WOTS+C recovery key, so the wallet keeps a post-quantum way out once P-256 can no longer be trusted. On preprod a passkey payment cost 0.714 ADA in fees and a recovery sweep 0.474 ([below](#v4-gated-on-the-quantum-canary-with-a-post-quantum-recovery-key)).
+
 Not audited. The passkeys in this repository are test keys.
 
 ## How it works
@@ -253,7 +255,7 @@ uplc-judge eval --program wallet_v4.flat.hex --cases measure/v4/cases.json
 ## Notes for a wallet
 
 - **Computing the challenge:** [cardano-falcon-wallet](https://github.com/cardanobikes/cardano-falcon-wallet)'s `offchain/pdata.py` encodes Plutus Data exactly as `serialiseData` does and reproduces this wallet's challenges byte for byte, with this repository's domain tag.
-- **Reference script per wallet:** the script embeds the passkey, so each wallet deploys its own reference script once (a refundable deposit, roughly 16 ADA for 3.5 KB) or includes the script in every spend.
+- **Reference script per wallet:** the script embeds the passkey, so each wallet deploys its own reference script once (a refundable deposit, roughly 16 ADA for v1–v3's 3.5 KB, about 24 ADA for v4's 5.3 KB) or includes the script in every spend.
 - **Relying party:** the passkey is scoped to one RP ID by the browser, and the validator doesn't check the RP ID hash or the origin. Use a dedicated RP ID for the wallet.
 - **Browsers:** the check needs clientDataJSON in the limited-verification order. Safari's order was changed to match it in WebKit bug 278347 (filed August 2024), so older Safari versions, and native apps that build clientDataJSON themselves, may produce assertions this validator rejects. A wallet that must support them would locate the challenge by index instead.
 - **Budget before signing:** the execution budget is part of the fee, and the fee is part of what the passkey approves, so a wallet fixes both before asking for approval and leaves room for the check's variation: 1.63B to 1.69B CPU across the preprod spends, dry runs and judge cases (3.29B to 3.43B with the first version).
@@ -284,6 +286,9 @@ The other test assertions are built the way a browser and authenticator build th
   - a transaction built on an unconfirmed parent must be signed again if the parent lands under another id.
 
   v2 (above) also signs the fee and validity range, which makes the signer's expiry binding; the SLH-DSA wallet's v2, which signs the same fields, was re-wrapped on preprod to show it ([results](https://github.com/cardanobikes/cardano-slh-dsa-wallet#what-the-signature-doesnt-cover)). The transaction id stays open.
+- **Recovery key (v4).** WOTS+C is a one-time signature: a second signature from the same key lets others forge. So recover once, sweeping every UTxO and deregistering the credentials in one transaction to a fresh wallet. If that transaction doesn't land, sign the same transaction again, not a different one. The script refuses outputs back to the wallet, but it can't stop the owner from signing twice.
+- **The canary (v4)** only closes the passkey path if whoever breaks secp256k1 claims it; see [cardano-quantum-canary](https://github.com/cardanobikes/cardano-quantum-canary#limits). Its token must be passed as a reference input on every passkey spend.
+- **Touch ID on v4.** v4 has run on preprod with a software P-256 key. Its WebAuthn check is the same one a Touch ID passkey passed with the first version on preprod. A Touch ID approval of a v2, v3 or v4 spend hasn't been run.
 - **Governance (v2).** A passkey DRep protects that DRep's votes only as well as P-256 does, which a quantum computer breaks; delegators' own stake keys still decide where voting power points.
 - **Not audited.** The point formulas are the standard incomplete ones: an intermediate sum that hits a doubling or infinity is negligibly unlikely for honest inputs, and the mixed addition rejects a doubling instead of mis-adding it.
 
